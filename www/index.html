@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>Delivery</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--text:#1b2430;--muted:#6b7684;--line:#e3e8ee;--brand:#0f766e;--brand-t:#fff;
+--pending:#b45309;--pending-bg:#fef3c7;--transit:#1d4ed8;--transit-bg:#dbeafe;--done:#047857;--done-bg:#d1fae5;--danger:#b91c1c}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1419;--card:#17202a;--text:#e8edf2;--muted:#8d99a8;--line:#273240;--brand:#14b8a6;--brand-t:#04201d;
+--pending:#fbbf24;--pending-bg:#3a2a08;--transit:#93c5fd;--transit-bg:#14264a;--done:#6ee7b7;--done-bg:#0c3326;--danger:#f87171}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%}
+body{font:16px/1.4 system-ui,-apple-system,Roboto,sans-serif;background:var(--bg);color:var(--text);display:flex;flex-direction:column}
+header{background:var(--brand);color:var(--brand-t);padding:calc(env(safe-area-inset-top,0px) + 14px) 16px 12px}
+header h1{margin:0;font-size:22px}
+header p{margin:2px 0 0;font-size:13px;opacity:.85}
+nav{display:flex;gap:6px;padding:10px 12px 4px;overflow-x:auto}
+nav button{flex:1;white-space:nowrap;border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:20px;padding:8px 12px;font:inherit;font-size:14px}
+nav button.on{background:var(--brand);color:var(--brand-t);border-color:var(--brand)}
+.search{padding:6px 12px}
+input,textarea{width:100%;font:inherit;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+textarea{resize:none}
+main{flex:1;overflow-y:auto;padding:6px 12px calc(env(safe-area-inset-bottom,0px) + 90px)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:8px 0}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.name{font-weight:600;font-size:17px}
+.pill{font-size:12px;font-weight:600;padding:3px 10px;border-radius:12px;white-space:nowrap}
+.pill.pending{color:var(--pending);background:var(--pending-bg)}
+.pill.transit{color:var(--transit);background:var(--transit-bg)}
+.pill.delivered{color:var(--done);background:var(--done-bg)}
+.sub{color:var(--muted);font-size:14px;margin-top:4px;word-break:break-word}
+.price{font-weight:600;margin-top:4px}
+.acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.btn{border:1px solid var(--line);background:var(--card);color:var(--text);border-radius:10px;padding:8px 12px;font:inherit;font-size:14px;text-decoration:none}
+.btn.main{background:var(--brand);color:var(--brand-t);border-color:var(--brand);font-weight:600}
+.btn.del{color:var(--danger)}
+.empty{text-align:center;color:var(--muted);margin-top:60px}
+.fab{position:fixed;right:18px;bottom:calc(env(safe-area-inset-bottom,0px) + 18px);width:58px;height:58px;border-radius:50%;border:0;background:var(--brand);color:var(--brand-t);font-size:32px;box-shadow:0 4px 14px rgba(0,0,0,.3)}
+.shade{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-end;z-index:5}
+.shade.open{display:flex}
+.sheet{background:var(--bg);width:100%;max-height:92%;overflow-y:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(env(safe-area-inset-bottom,0px) + 16px)}
+.sheet h2{margin:0 0 10px;font-size:18px}
+.sheet label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+.sheet .acts .btn{flex:1;text-align:center}
+</style>
+</head>
+<body>
+<header><h1>Delivery</h1><p id="summary"></p></header>
+<nav id="tabs"></nav>
+<div class="search"><input id="q" type="search" placeholder="Search name, address, item"></div>
+<main id="list"></main>
+<button class="fab" id="add" aria-label="New delivery">+</button>
+
+<div class="shade" id="shade">
+  <div class="sheet">
+    <h2 id="ftitle">New delivery</h2>
+    <label for="f-name">Customer *</label><input id="f-name" autocomplete="off">
+    <label for="f-phone">Phone</label><input id="f-phone" type="tel" autocomplete="off">
+    <label for="f-addr">Address *</label><textarea id="f-addr" rows="2"></textarea>
+    <label for="f-item">Item / notes</label><textarea id="f-item" rows="2"></textarea>
+    <label for="f-price">Cash to collect (optional)</label><input id="f-price" type="number" inputmode="decimal" min="0" step="0.01">
+    <div class="acts"><button class="btn" id="cancel">Cancel</button><button class="btn main" id="save">Save</button></div>
+  </div>
+</div>
+
+<script>
+(function(){
+var KEY='delivery.orders.v1';
+var STAT=['pending','transit','delivered'];
+var LABEL={pending:'Pending',transit:'On the way',delivered:'Delivered'};
+var NEXT={pending:'Start delivery',transit:'Mark delivered'};
+var orders=load(), filter='all', query='', editing=null;
+
+function load(){try{var d=JSON.parse(localStorage.getItem(KEY));return Array.isArray(d)?d:[]}catch(e){return[]}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(orders))}catch(e){}}
+function $(id){return document.getElementById(id)}
+function h(tag,attrs){
+  var e=document.createElement(tag);
+  for(var k in (attrs||{})){
+    if(k==='class')e.className=attrs[k];
+    else if(k.indexOf('on')===0)e[k]=attrs[k];
+    else e.setAttribute(k,attrs[k]);
+  }
+  for(var i=2;i<arguments.length;i++){var c=arguments[i];if(c!=null&&c!==false)e.append(c)}
+  return e;
+}
+function money(n){return Number(n).toLocaleString(undefined,{minimumFractionDigits:0,maximumFractionDigits:2})}
+
+function render(){
+  var counts={all:orders.length,pending:0,transit:0,delivered:0},cash=0;
+  orders.forEach(function(o){counts[o.status]++;if(o.status!=='delivered'&&o.price)cash+=o.price});
+  $('summary').textContent=counts.pending+counts.transit+' active'+(cash?' · '+money(cash)+' to collect':'');
+
+  var tabs=$('tabs');tabs.textContent='';
+  [['all','All'],['pending','Pending'],['transit','On the way'],['delivered','Done']].forEach(function(t){
+    tabs.append(h('button',{class:filter===t[0]?'on':'',onclick:function(){filter=t[0];render()}},t[1]+' '+counts[t[0]]));
+  });
+
+  var q=query.toLowerCase();
+  var rows=orders.filter(function(o){
+    return (filter==='all'||o.status===filter)&&(!q||(o.name+' '+o.addr+' '+o.item).toLowerCase().indexOf(q)>-1);
+  }).sort(function(a,b){
+    return (STAT.indexOf(a.status)-STAT.indexOf(b.status))||(b.created-a.created);
+  });
+
+  var list=$('list');list.textContent='';
+  if(!rows.length){list.append(h('div',{class:'empty'},orders.length?'No matching deliveries.':'No deliveries yet. Tap + to add one.'));return}
+  rows.forEach(function(o){
+    var phone=(o.phone||'').replace(/[^\d+]/g,'');
+    list.append(h('div',{class:'card'},
+      h('div',{class:'row'},h('span',{class:'name'},o.name),h('span',{class:'pill '+o.status},LABEL[o.status])),
+      h('div',{class:'sub'},o.addr),
+      o.item?h('div',{class:'sub'},o.item):null,
+      o.price?h('div',{class:'price'},'Collect: '+money(o.price)):null,
+      h('div',{class:'acts'},
+        NEXT[o.status]?h('button',{class:'btn main',onclick:function(){o.status=STAT[STAT.indexOf(o.status)+1];save();render()}},NEXT[o.status]):null,
+        phone?h('a',{class:'btn',href:'tel:'+phone},'Call'):null,
+        h('a',{class:'btn',href:'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(o.addr)},'Navigate'),
+        h('button',{class:'btn',onclick:function(){openForm(o)}},'Edit'),
+        h('button',{class:'btn del',onclick:function(){if(confirm('Delete this delivery?')){orders=orders.filter(function(x){return x!==o});save();render()}}},'Delete')
+      )
+    ));
+  });
+}
+
+function openForm(o){
+  editing=o||null;
+  $('ftitle').textContent=o?'Edit delivery':'New delivery';
+  $('f-name').value=o?o.name:'';
+  $('f-phone').value=o?o.phone||'':'';
+  $('f-addr').value=o?o.addr:'';
+  $('f-item').value=o?o.item||'':'';
+  $('f-price').value=o&&o.price?o.price:'';
+  $('shade').classList.add('open');
+  setTimeout(function(){$('f-name').focus()},50);
+}
+function closeForm(){$('shade').classList.remove('open')}
+
+$('add').onclick=function(){openForm()};
+$('cancel').onclick=closeForm;
+$('shade').onclick=function(e){if(e.target===this)closeForm()};
+$('q').oninput=function(){query=this.value.trim();render()};
+$('save').onclick=function(){
+  var name=$('f-name').value.trim(),addr=$('f-addr').value.trim();
+  if(!name||!addr){alert('Customer and address are required.');return}
+  var price=parseFloat($('f-price').value);
+  var data={name:name,phone:$('f-phone').value.trim(),addr:addr,item:$('f-item').value.trim(),price:price>0?price:0};
+  if(editing){Object.assign(editing,data)}
+  else{orders.push(Object.assign({id:Date.now().toString(36),status:'pending',created:Date.now()},data))}
+  save();closeForm();render();
+};
+render();
+})();
+</script>
+</body>
+</html>
